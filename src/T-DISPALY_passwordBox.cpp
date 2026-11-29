@@ -31,6 +31,8 @@
 // Credential
 #include "credentials.h"
 #include "fp_manager.h"
+#include "pin_pad.h"
+#include "ui_theme.h"
 
 #ifdef ENABLE_R503S
 #include <Adafruit_Fingerprint.h>
@@ -53,7 +55,6 @@ const unsigned long r503RetryInterval = 5000;
 #define R503_MIN_CONFIDENCE 55
 
 // Светодиод R503 (Aura LED): 1 красный, 2 синий, 3 фиолетовый, 4 зелёный.
-#define R503_LED_IDLE 2
 #define R503_LED_SCAN 3
 #define R503_LED_OK 4
 #define R503_LED_FAIL 1
@@ -69,7 +70,7 @@ volatile bool r503WakeFlag = false;
 void IRAM_ATTR r503WakeISR() { r503WakeFlag = true; }
 
 // Состояние светодиода: 0 выкл, 1 дежурный, 2 сканирование, 3 успех, 4 отказ.
-enum : uint8_t { LED_OFF, LED_IDLE, LED_SCAN, LED_OK, LED_FAIL };
+enum : uint8_t { LED_OFF, LED_SCAN, LED_OK, LED_FAIL };
 uint8_t r503LedState = 255;      // 255 — команда ещё не отправлялась
 bool r503LedOk = true;
 uint8_t r503LedFails = 0;
@@ -136,23 +137,7 @@ unsigned long timeStamp;
 unsigned long const backlightInterval = 30000;
 bool backlight = 1;
 byte displayPort = 38;
-// ---- палитра интерфейса (как в проекте T-DISPLAY-TOUCH_fingerprints_R503-S)
-static constexpr uint16_t uiRgb(uint8_t r, uint8_t g, uint8_t b) {
-  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-}
-const uint16_t LC_BG     = uiRgb(9, 12, 20);
-const uint16_t LC_PANEL  = uiRgb(24, 30, 44);
-const uint16_t LC_PANEL2 = uiRgb(44, 54, 76);
-const uint16_t LC_ACCENT = uiRgb(0, 196, 255);
-const uint16_t LC_TEXT   = uiRgb(234, 240, 250);
-const uint16_t LC_MUTED  = uiRgb(120, 134, 158);
-const uint16_t LC_OK     = uiRgb(40, 220, 130);
-const uint16_t LC_ERR    = uiRgb(255, 76, 76);
-
 #if defined(ENABLE_PIN_CODE) || defined(ENABLE_R503S)
-#ifdef ENABLE_PIN_CODE
-void drawPinScreen();
-#endif
 #ifdef ENABLE_R503S
 void drawLockScreen();
 #endif
@@ -172,45 +157,6 @@ void displayWake() {
 // Delays
 byte delayBtwnChar = 20;
 byte delayBtwnAfterTab = 200;
-
-#ifdef ENABLE_PIN_CODE
-// ==== Экран блокировки (ввод пин-кода) ====
-String pinInput = "";                // введённый пин
-
-// Поле ввода пин-кода
-#define PIN_FIELD_X 5
-#define PIN_FIELD_Y 5
-#define PIN_FIELD_W 160
-#define PIN_FIELD_H 45
-
-// Максимум цифр в поле ввода – сколько помещается визуально
-// (шрифт textSize 3: 18 px на цифру, отступы по 7 px с краёв)
-const byte pinMaxLength = (PIN_FIELD_W - 14) / 18;
-
-// Клавиши цифровой клавиатуры
-struct PinKey {
-  const char* label;
-  uint16_t x;
-  uint16_t y;
-  uint16_t w;
-  uint16_t h;
-};
-
-const PinKey pinKeys[] = {
-  {"1",    5,  71, 50, 40},
-  {"2",   60,  71, 50, 40},
-  {"3",  115,  71, 50, 40},
-  {"4",    5, 117, 50, 40},
-  {"5",   60, 117, 50, 40},
-  {"6",  115, 117, 50, 40},
-  {"7",    5, 163, 50, 40},
-  {"8",   60, 163, 50, 40},
-  {"9",  115, 163, 50, 40},
-  {"0",    5, 209, 50, 40},
-  {"Enter", 60, 209, 105, 40},
-  {"Clear",  5, 270, 160, 45}
-};
-#endif // ENABLE_PIN_CODE
 
 
 /////////////////////////////////////////////////////////////////
@@ -299,95 +245,6 @@ void longClick(Button2& btn) {
   }
 }
 
-#ifdef ENABLE_PIN_CODE
-//// ==== Функции экрана блокировки (ввод пин-кода) ====
-
-// Перерисовка поля ввода пин-кода
-void drawPinField() {
-  tft.fillRect(PIN_FIELD_X + 1, PIN_FIELD_Y + 1, PIN_FIELD_W - 2, PIN_FIELD_H - 2, TFT_NAVY);
-  tft.drawRect(PIN_FIELD_X, PIN_FIELD_Y, PIN_FIELD_W, PIN_FIELD_H, TFT_SKYBLUE);
-
-  // Введённые цифры
-  tft.setTextColor(TFT_WHITE, TFT_NAVY); tft.setTextSize(3);
-  tft.setCursor(PIN_FIELD_X + 7, PIN_FIELD_Y + 10);
-  tft.print(pinInput);
-
-  // Курсор (подчёркивание) перед следующей цифрой
-  if (pinInput.length() < pinMaxLength) {
-    int cursorX = PIN_FIELD_X + 7 + pinInput.length() * 18;
-    tft.fillRect(cursorX, PIN_FIELD_Y + 32, 16, 5, TFT_WHITE);
-  }
-}
-
-// Отрисовка одной клавиши клавиатуры
-void drawPinKey(byte index, bool pressed) {
-  uint16_t fill   = pressed ? TFT_WHITE    : TFT_DARKGREY;
-  uint16_t border = pressed ? TFT_SKYBLUE  : TFT_WHITE;
-  uint16_t text   = pressed ? TFT_BLACK    : TFT_WHITE;
-
-  tft.fillRoundRect(pinKeys[index].x, pinKeys[index].y, pinKeys[index].w, pinKeys[index].h, 6, fill);
-  tft.drawRoundRect(pinKeys[index].x, pinKeys[index].y, pinKeys[index].w, pinKeys[index].h, 6, border);
-
-  if (strcmp(pinKeys[index].label, "Enter") == 0) {
-    tft.setTextColor(text, fill); tft.setTextSize(2);
-    tft.setCursor(pinKeys[index].x + 22, pinKeys[index].y + 12);
-    tft.print("Enter");
-  } else if (strcmp(pinKeys[index].label, "Clear") == 0) {
-    tft.setTextColor(text, fill); tft.setTextSize(2);
-    tft.setCursor(pinKeys[index].x + 50, pinKeys[index].y + 14);
-    tft.print("Clear");
-  } else {
-    tft.setTextColor(text, fill); tft.setTextSize(3);
-    tft.setCursor(pinKeys[index].x + 16, pinKeys[index].y + 8);
-    tft.print(pinKeys[index].label);
-  }
-}
-
-// Полная отрисовка экрана ввода пин-кода
-void drawPinScreen() {
-  tft.fillScreen(TFT_BLACK);
-  drawPinField();
-  for (byte i = 0; i < NUMITEMS(pinKeys); i++) {
-    drawPinKey(i, false);
-  }
-}
-
-// Обработка касания на экране пин-кода.
-// getLastTouchPosition(y, x) подставляем так же, как в основном цикле:
-// первый параметр – вертикаль экрана, второй – горизонталь.
-void handlePinTouch(int y, int x) {
-  for (byte i = 0; i < NUMITEMS(pinKeys); i++) {
-    if ((x >= pinKeys[i].x) && (x <= pinKeys[i].x + pinKeys[i].w) &&
-        (y >= pinKeys[i].y) && (y <= pinKeys[i].y + pinKeys[i].h)) {
-
-      // Кнопка Clear очищает введённый пин без проверки
-      if (strcmp(pinKeys[i].label, "Clear") == 0) {
-        pinInput = "";
-        drawPinField();
-      // Клавиша Enter – проверяем пин
-      } else if (strcmp(pinKeys[i].label, "Enter") == 0) {
-        if (pinInput == PIN_CODE) {
-          deviceUnlocked = true;
-          drawListScreen();
-        } else {
-          // Неверный пин – очищаем поле ввода и начинаем заново
-          pinInput = "";
-          drawPinField();
-        }
-      } else {
-        // Цифровая клавиша – добавляем цифру в поле ввода
-        if (pinInput.length() < pinMaxLength) {
-          pinInput += pinKeys[i].label;
-          drawPinField();
-        }
-      }
-      break;
-    }
-  }
-}
-
-#endif // ENABLE_PIN_CODE
-
 // ---- экран списка учётных записей (после разблокировки) --------------------
 // Строки делят высоту экрана поровну и без зазоров: зона нажатия каждой строки
 // равна её высоте, поэтому «мёртвых» полос между ними нет, а сама строка
@@ -472,13 +329,12 @@ void r503LedApply(uint8_t state) {
     case LED_FAIL:
       r503LedSend(FINGERPRINT_LED_ON, R503_LED_FAIL);
       break;
-    default:
-      r503LedSend(FINGERPRINT_LED_ON, R503_LED_IDLE);
-      break;
   }
 }
 
-void r503LedRest() { r503LedApply(deviceUnlocked ? LED_OFF : LED_IDLE); }
+// Датчик не светится в покое: ни на заблокированном, ни на разблокированном
+// экране. Светодиод используется только как отклик на приложенный палец.
+void r503LedRest() { r503LedApply(LED_OFF); }
 
 void r503LedShow(uint8_t state, unsigned long ms) {
   r503LedApply(state);
@@ -492,10 +348,9 @@ void r503LedService() {
     r503LedRest();
   }
 
-  // Раз в 5 секунд подтверждать дежурное состояние: если команда потерялась
-  // или модуль её проигнорировал, индикация восстановится сама.
-  uint8_t want = deviceUnlocked ? LED_OFF : LED_IDLE;
-  if (!r503LedUntil && r503LedState == want && millis() - r503LedBeat > 5000) {
+  // Раз в 15 секунд подтверждать, что индикатор погашен: если команда
+  // потерялась или модуль её проигнорировал, светодиод погаснет сам.
+  if (!r503LedUntil && r503LedState == LED_OFF && millis() - r503LedBeat > 15000) {
     r503LedBeat = millis();
     r503LedState = 255;
     r503LedRest();
@@ -898,7 +753,10 @@ void setup() {
 #endif
 
 #ifdef ENABLE_PIN_CODE
-  drawPinScreen();
+  // Экран PIN общий со служебным режимом; возвращается после верного кода.
+  pinPadRun(PIN_CODE);
+  deviceUnlocked = true;
+  drawListScreen();
 #elif defined(ENABLE_R503S)
   drawLockScreen();
 #else
@@ -931,18 +789,10 @@ void loop() {
 #endif
 
     if (oTouch.hadTouch()) {
-      bool wasBacklightOn = backlight;
       int x;
       int y;
       oTouch.getLastTouchPosition(y, x);
-
-      displayWake();     // подсветка + продление таймера простоя
-
-      if (wasBacklightOn) {
-#ifdef ENABLE_PIN_CODE
-        handlePinTouch(y, x);
-#endif
-      }
+      displayWake();   // на заблокированном экране касание только включает подсветку
     }
 
     // Подсветка гаснет после простоя

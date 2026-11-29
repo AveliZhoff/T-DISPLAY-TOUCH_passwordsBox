@@ -11,3 +11,8 @@
 
 extern TFT_eSPI tft;
 extern MDO::CST816Touch oTouch;
+
+// Подсветка: pin_pad гасит её по простою и включает по касанию — так же,
+// как основной цикл на заблокированном экране.
+extern bool backlight;
+extern uint8_t displayPort;

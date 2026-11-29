@@ -23,20 +23,20 @@
 #include "app_shared.h"
 #include "config.h"
 #include "fp_manager.h"
+#include "pin_pad.h"
+#include "ui_theme.h"
 
 /* ----------------------------------------------------------------- palette */
-static constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
-  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-}
-static constexpr uint16_t C_BG     = rgb565(9, 12, 20);
-static constexpr uint16_t C_PANEL  = rgb565(24, 30, 44);
-static constexpr uint16_t C_PANEL2 = rgb565(44, 54, 76);
-static constexpr uint16_t C_ACCENT = rgb565(0, 196, 255);
-static constexpr uint16_t C_TEXT   = rgb565(234, 240, 250);
-static constexpr uint16_t C_MUTED  = rgb565(120, 134, 158);
-static constexpr uint16_t C_OK     = rgb565(40, 220, 130);
-static constexpr uint16_t C_ERR    = rgb565(255, 76, 76);
-static constexpr uint16_t C_WARN   = rgb565(255, 190, 60);
+// Значения живут в include/ui_theme.h — здесь только привычные имена модуля.
+static constexpr uint16_t C_BG     = LC_BG;
+static constexpr uint16_t C_PANEL  = LC_PANEL;
+static constexpr uint16_t C_PANEL2 = LC_PANEL2;
+static constexpr uint16_t C_ACCENT = LC_ACCENT;
+static constexpr uint16_t C_TEXT   = LC_TEXT;
+static constexpr uint16_t C_MUTED  = LC_MUTED;
+static constexpr uint16_t C_OK     = LC_OK;
+static constexpr uint16_t C_ERR    = LC_ERR;
+static constexpr uint16_t C_WARN   = LC_WARN;
 
 /* ----------------------------------------------------------------- objects */
 static Preferences prefs;
@@ -1350,95 +1350,10 @@ void fpLoop() {
 }
 
 /* ------------------------------------------- вход по PIN в служебный режим */
-// Экран PIN-кода служебного режима. PIN берётся из PIN_CODE (credentials.h) и
-// передаётся сюда аргументом из основной прошивки, чтобы не тянуть таблицу
-// учётных записей в этот модуль.
-static const char *SVC_DIGITS[10] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
-static const Btn svcKey[10] = {
-    {8, 100, 46, 44}, {62, 100, 46, 44}, {116, 100, 46, 44},
-    {8, 148, 46, 44}, {62, 148, 46, 44}, {116, 148, 46, 44},
-    {8, 196, 46, 44}, {62, 196, 46, 44}, {116, 196, 46, 44},
-    {8, 244, 46, 44}};
-static const Btn svcOk{62, 244, 46, 44};
-static const Btn svcDel{116, 244, 46, 44};
-static const Btn svcField{10, 58, 150, 34};
-
-static String svcPin;
-static bool svcError = false;
-static const char *svcExpected = "";
-
-void drawServicePin() {
-  tft.fillScreen(C_BG);
-  tft.setTextSize(1);
-
-  tft.fillRect(0, 0, SCREEN_W, 34, C_PANEL);
-  textL("SERVICE", 10, 9, 2, C_ACCENT, C_PANEL);
-  textC("ENTER PIN", SCREEN_W / 2, 46, 1, C_MUTED, C_BG);
-
-  tft.fillRoundRect(svcField.x, svcField.y, svcField.w, svcField.h, 8, C_PANEL);
-  tft.drawRoundRect(svcField.x, svcField.y, svcField.w, svcField.h, 8,
-                    svcError ? C_ERR : C_PANEL2);
-  String dots;
-  for (uint16_t i = 0; i < svcPin.length() && i < 8; ++i) dots += "*";
-  textC(dots, SCREEN_W / 2, svcField.y + svcField.h / 2 + 2, 4, C_TEXT, C_PANEL);
-
-  if (svcError)
-    textC("WRONG PIN", SCREEN_W / 2, 302, 1, C_ERR, C_BG);
-  else
-    textC("REBOOT TO CANCEL", SCREEN_W / 2, 302, 1, C_MUTED, C_BG);
-
-  for (uint8_t i = 0; i < 10; ++i)
-    drawButton(svcKey[i], SVC_DIGITS[i], C_PANEL, C_PANEL2, C_TEXT, 2);
-  drawButton(svcOk, "OK", C_PANEL, C_ACCENT, C_ACCENT, 2);
-  drawButton(svcDel, "<", C_PANEL, C_PANEL2, C_TEXT, 2);
-}
-
-bool servicePinCheck() {
-  if (svcPin == String(svcExpected)) return true;
-  Serial.println("[svc] wrong pin");
-  svcPin = "";
-  svcError = true;
-  drawServicePin();
-  delay(700);
-  svcError = false;
-  drawServicePin();
-  return false;
-}
-
-bool handleServicePinTouch(const TouchPoint &p) {
-  for (uint8_t i = 0; i < 10; ++i) {
-    if (inside(svcKey[i], p)) {
-      if (svcPin.length() < 16) {
-        svcPin += SVC_DIGITS[i];
-        svcError = false;
-        drawServicePin();
-      }
-      return false;
-    }
-  }
-  if (inside(svcDel, p)) {
-    if (svcPin.length()) svcPin.remove(svcPin.length() - 1);
-    svcError = false;
-    drawServicePin();
-    return false;
-  }
-  if (inside(svcOk, p)) return servicePinCheck();
-  return false;
-}
-
-// Вход в служебный режим: PIN, затем бесконечный цикл менеджера отпечатков.
-// Возврата нет — выйти можно только перезагрузкой устройства.
+// Экран PIN общий с разблокировкой устройства — см. src/pin_pad.cpp.
+// Возврата из режима нет: выйти можно только перезагрузкой.
 void fpManagerRun(const char *pin) {
-  svcExpected = pin ? pin : "";
-  svcPin = "";
-  svcError = false;
-  drawServicePin();
-
-  for (;;) {
-    TouchPoint p = pollTouch();
-    if (p.valid && handleServicePinTouch(p)) break;
-    delay(8);
-  }
+  pinPadRun(pin);
 
   Serial.println("[svc] pin ok, entering fingerprint manager");
   fpSetup();
